@@ -257,16 +257,66 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
                 Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
                     RoundButton(44.dp, onPress = act { tv.key(26) }) { Ic(R.drawable.ic_power, 22.dp) }
                 }
-                Box(Modifier.size(dpad).drawBehind {
-                    drawCircle(Brush.radialGradient(listOf(C.Sh.copy(alpha = 0.55f), Color.Transparent), radius = this.size.minDimension * 0.62f))
-                }.clip(CircleShape).background(C.Btn).border(1.dp, C.Bd, CircleShape), contentAlignment = Alignment.Center) {
-                    val k = dpad * 0.3f
+                val dpadScope = rememberCoroutineScope()
+                Box(
+                    Modifier.size(dpad)
+                        .drawBehind {
+                            drawCircle(Brush.radialGradient(
+                                listOf(C.Sh.copy(alpha = 0.55f), Color.Transparent),
+                                radius = this.size.minDimension * 0.62f
+                            ))
+                        }
+                        .clip(CircleShape)
+                        .background(C.Btn)
+                        .border(1.dp, C.Bd, CircleShape)
+                        .pointerInput(dpad) {
+                            detectTapGestures(onPress = { position ->
+                                val dx = position.x - size.width / 2f
+                                val dy = position.y - size.height / 2f
+                                val radius = kotlin.math.sqrt(dx * dx + dy * dy)
+                                val centerRadius = size.minDimension * 0.225f
+
+                                // Four equal 90-degree directional sectors around the D-pad.
+                                val key = if (radius <= centerRadius) {
+                                    23 // OK
+                                } else {
+                                    val angle = Math.toDegrees(
+                                        kotlin.math.atan2(dy.toDouble(), dx.toDouble())
+                                    )
+                                    when {
+                                        angle >= -45.0 && angle < 45.0 -> 22  // Right
+                                        angle >= 45.0 && angle < 135.0 -> 20  // Down
+                                        angle >= 135.0 || angle < -135.0 -> 21 // Left
+                                        else -> 19 // Up
+                                    }
+                                }
+
+                                act { tv.key(key) }()
+                                val repeatJob = if (key != 23) dpadScope.launch {
+                                    delay(450)
+                                    while (true) {
+                                        act { tv.key(key) }()
+                                        delay(130)
+                                    }
+                                } else null
+                                try { tryAwaitRelease() }
+                                finally { repeatJob?.cancel() }
+                            })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
                     @Composable fun Dot() { Box(Modifier.size(6.dp).background(C.Tx, CircleShape)) }
-                    Box(Modifier.align(Alignment.TopCenter).padding(top = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(19) }) { Dot() } }
-                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(20) }) { Dot() } }
-                    Box(Modifier.align(Alignment.CenterStart).padding(start = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(21) }) { Dot() } }
-                    Box(Modifier.align(Alignment.CenterEnd).padding(end = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(22) }) { Dot() } }
-                    RoundButton(dpad * 0.45f, bright = true, onPress = act { tv.key(23) }) {}
+                    Box(Modifier.align(Alignment.TopCenter).padding(top = dpad * 0.03f)) { Dot() }
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = dpad * 0.03f)) { Dot() }
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = dpad * 0.03f)) { Dot() }
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = dpad * 0.03f)) { Dot() }
+                    Box(
+                        Modifier.size(dpad * 0.45f)
+                            .clip(CircleShape)
+                            .background(C.Btn)
+                            .border(1.dp, C.Bd, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) { }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     RoundButton(c, onPress = act { tv.key(4) }) { Ic(R.drawable.ic_back) }
