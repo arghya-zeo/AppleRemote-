@@ -1,8 +1,0 @@
-<resources>
-    <color name="maroon_bg">#240009</color>
-    <style name="Theme.AppleRemote" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/maroon_bg</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
-    </style>
-</resources>
