@@ -91,6 +91,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -202,6 +203,32 @@ fun RoundButton(size: Dp, flat: Boolean = false, bright: Boolean = false, repeat
 }
 
 @Composable
+fun Ic(id: Int, size: Dp = 28.dp) {
+    Image(painterResource(id), null, Modifier.size(size).drawBehind {
+        drawCircle(Brush.radialGradient(listOf(Color(0x33FFC8D7), Color.Transparent), radius = this.size.minDimension * 0.8f))
+    })
+}
+
+@Composable
+fun PillHalf(modifier: Modifier, repeat: Boolean, onPress: () -> Unit, content: @Composable () -> Unit) {
+    var pressed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val cb by rememberUpdatedState(onPress)
+    Box(
+        modifier.background(if (pressed) C.Glow.copy(alpha = 0.35f) else Color.Transparent)
+            .pointerInput(repeat) {
+                detectTapGestures(onPress = {
+                    pressed = true
+                    cb()
+                    val job = if (repeat) scope.launch { delay(450); while (true) { cb(); delay(130) } } else null
+                    try { tryAwaitRelease() } finally { job?.cancel(); pressed = false }
+                })
+            },
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+
+@Composable
 fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
     val status by tv.status.collectAsState()
     val msg by tv.message.collectAsState()
@@ -210,41 +237,52 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
         if (prefs.vibration) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         block()
     }
-    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp)) {
-        val d = minOf(maxWidth * 0.82f, 300.dp, maxHeight * 0.42f)
-        val big = minOf(maxWidth * 0.2f, 72.dp)
-        val mid = minOf(maxWidth * 0.24f, 84.dp)
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween) {
+    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 40.dp)) {
+        val w = minOf(maxWidth - 36.dp, 260.dp, (maxHeight - 130.dp) / 2.5f)
+        val c = (w - 14.dp) / 2
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { if (status != Status.Connected) openSettings() }) {
-                    GlowText(status.label, 13.sp, if (status == Status.Connected) C.Tx else C.Tx2)
+                    GlowText(status.label, 12.sp, if (status == Status.Connected) C.Tx else C.Tx2)
                     if (msg.isNotEmpty()) Text(msg, color = C.Tx2, fontSize = 11.sp, maxLines = 2)
                 }
-                TextButton(onClick = openSettings) { Text("⚙", color = C.Tx2, fontSize = 22.sp) }
+                TextButton(onClick = openSettings) { Text("\u2699", color = C.Tx2, fontSize = 22.sp) }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                RoundButton(big, onPress = act { tv.key(26) }) { GlowText("POWER", 11.sp) }
-                RoundButton(big, onPress = act { tv.key(164) }) { GlowText("MUTE", 11.sp) }
-            }
-            Box(Modifier.size(d).drawBehind {
-                drawCircle(Brush.radialGradient(listOf(C.Sh.copy(alpha = 0.55f), Color.Transparent), radius = this.size.minDimension * 0.62f))
-            }.clip(CircleShape).background(C.Bg2).border(1.dp, C.Bd, CircleShape), contentAlignment = Alignment.Center) {
-                val k = d * 0.3f
-                Box(Modifier.align(Alignment.TopCenter).padding(top = d * 0.05f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(19) }) { GlowText("↑", 26.sp) } }
-                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = d * 0.05f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(20) }) { GlowText("↓", 26.sp) } }
-                Box(Modifier.align(Alignment.CenterStart).padding(start = d * 0.05f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(21) }) { GlowText("←", 26.sp) } }
-                Box(Modifier.align(Alignment.CenterEnd).padding(end = d * 0.05f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(22) }) { GlowText("→", 26.sp) } }
-                RoundButton(k, bright = true, onPress = act { tv.key(23) }) { GlowText("OK", 16.sp) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RoundButton(mid, repeat = true, onPress = act { tv.key(24) }) { GlowText("VOL +", 12.sp) }
-                    RoundButton(mid, repeat = true, onPress = act { tv.key(25) }) { GlowText("VOL -", 12.sp) }
+            Column(
+                Modifier.width(w + 36.dp).clip(RoundedCornerShape(30.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF2C000C), Color(0xFF1C0007))))
+                    .border(1.dp, C.Bd, RoundedCornerShape(30.dp)).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
+                    RoundButton(44.dp, onPress = act { tv.key(26) }) { Ic(R.drawable.ic_power, 22.dp) }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RoundButton(mid, onPress = act { tv.key(4) }) { GlowText("BACK", 12.sp) }
-                    RoundButton(mid, onPress = act { tv.key(3) }) { GlowText("HOME", 12.sp) }
+                Box(Modifier.size(w).drawBehind {
+                    drawCircle(Brush.radialGradient(listOf(C.Sh.copy(alpha = 0.55f), Color.Transparent), radius = this.size.minDimension * 0.62f))
+                }.clip(CircleShape).background(C.Btn).border(1.dp, C.Bd, CircleShape), contentAlignment = Alignment.Center) {
+                    val k = w * 0.3f
+                    @Composable fun Dot() { Box(Modifier.size(6.dp).background(C.Tx, CircleShape)) }
+                    Box(Modifier.align(Alignment.TopCenter).padding(top = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(19) }) { Dot() } }
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(20) }) { Dot() } }
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(21) }) { Dot() } }
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(22) }) { Dot() } }
+                    RoundButton(w * 0.45f, bright = true, onPress = act { tv.key(23) }) {}
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    RoundButton(c, onPress = act { tv.key(4) }) { Ic(R.drawable.ic_back) }
+                    RoundButton(c, onPress = act { tv.key(3) }) { Ic(R.drawable.ic_tv) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        RoundButton(c, onPress = act { tv.key(85) }) { Ic(R.drawable.ic_playpause) }
+                        RoundButton(c, onPress = act { tv.key(164) }) { Ic(R.drawable.ic_mute) }
+                    }
+                    Column(Modifier.size(width = c, height = c * 2 + 14.dp).clip(RoundedCornerShape(c / 2))
+                        .background(C.Btn).border(1.dp, C.Bd, RoundedCornerShape(c / 2))) {
+                        PillHalf(Modifier.weight(1f).fillMaxWidth(), true, act { tv.key(24) }) { Ic(R.drawable.ic_plus) }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(C.Bd))
+                        PillHalf(Modifier.weight(1f).fillMaxWidth(), true, act { tv.key(25) }) { Ic(R.drawable.ic_minus) }
+                    }
                 }
             }
         }
@@ -394,7 +432,7 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
     @Volatile private var fastDev: String? = null
     @Volatile private var fastBroken = false
     private val linuxKey = mapOf(19 to 103, 20 to 108, 21 to 105, 22 to 106, 23 to 28,
-        24 to 115, 25 to 114, 164 to 113, 4 to 158, 3 to 102, 26 to 116)
+        24 to 115, 25 to 114, 164 to 113, 4 to 158, 3 to 102, 26 to 116, 85 to 164)
 
     private fun keyPair(): AdbKeyPair {
         val priv = File(ctx.filesDir, "adbkey")
@@ -590,6 +628,62 @@ cat > "./app/src/main/res/drawable/ic_apple.xml" <<'EOF_AR'
         android:pathData="M54,41 C54,35 58,31 63,30 C63,36 59,40 54,41 Z" />
     <path android:fillColor="#240009"
         android:pathData="M77,45 a7,7 0 1,0 0.01,0 Z" />
+</vector>
+EOF_AR
+mkdir -p "./app/src/main/res/drawable"
+cat > "./app/src/main/res/drawable/ic_back.xml" <<'EOF_AR'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFF1F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M15,5 L8,12 L15,19" />
+</vector>
+EOF_AR
+mkdir -p "./app/src/main/res/drawable"
+cat > "./app/src/main/res/drawable/ic_minus.xml" <<'EOF_AR'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFF1F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M5,12 L19,12" />
+</vector>
+EOF_AR
+mkdir -p "./app/src/main/res/drawable"
+cat > "./app/src/main/res/drawable/ic_mute.xml" <<'EOF_AR'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFF1F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M4,9 h4 l5,-4 v14 l-5,-4 h-4 z M4,4 L20,20" />
+</vector>
+EOF_AR
+mkdir -p "./app/src/main/res/drawable"
+cat > "./app/src/main/res/drawable/ic_playpause.xml" <<'EOF_AR'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFF1F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M4,6 L12,12 L4,18 Z M15,6 L15,18 M20,6 L20,18" />
+</vector>
+EOF_AR
+mkdir -p "./app/src/main/res/drawable"
+cat > "./app/src/main/res/drawable/ic_plus.xml" <<'EOF_AR'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFF1F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12,5 L12,19 M5,12 L19,12" />
+</vector>
+EOF_AR
+mkdir -p "./app/src/main/res/drawable"
+cat > "./app/src/main/res/drawable/ic_power.xml" <<'EOF_AR'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFF1F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12,3 L12,11 M6.5,6.5 a8,8 0 1,0 11,0" />
+</vector>
+EOF_AR
+mkdir -p "./app/src/main/res/drawable"
+cat > "./app/src/main/res/drawable/ic_tv.xml" <<'EOF_AR'
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFF1F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M5,4 h14 a2,2 0 0 1 2,2 v8 a2,2 0 0 1 -2,2 h-14 a2,2 0 0 1 -2,-2 v-8 a2,2 0 0 1 2,-2 z M8,20 h8 M12,16 v4" />
 </vector>
 EOF_AR
 mkdir -p "./app/src/main/res/mipmap-anydpi-v26"
