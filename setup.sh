@@ -160,7 +160,7 @@ fun App(tv: TvController, prefs: Prefs) {
 @Composable
 fun Splash(done: () -> Unit) {
     val a = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { a.animateTo(1f, tween(800)); delay(500); done() }
+    LaunchedEffect(Unit) { a.animateTo(1f, tween(300)); delay(150); done() }
     Box(Modifier.fillMaxSize().background(C.Bg), contentAlignment = Alignment.Center) {
         Image(painterResource(R.drawable.ic_apple), null, Modifier.size(160.dp).graphicsLayer { alpha = a.value })
     }
@@ -243,8 +243,8 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
                     RoundButton(mid, repeat = true, onPress = act { tv.key(25) }) { GlowText("VOL -", 12.sp) }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RoundButton(mid, onPress = act { tv.runAction(1) }) { GlowText("ACTION\n1", 11.sp) }
-                    RoundButton(mid, onPress = act { tv.runAction(2) }) { GlowText("ACTION\n2", 11.sp) }
+                    RoundButton(mid, onPress = act { tv.key(4) }) { GlowText("BACK", 12.sp) }
+                    RoundButton(mid, onPress = act { tv.key(3) }) { GlowText("HOME", 12.sp) }
                 }
             }
         }
@@ -268,9 +268,8 @@ fun SettingsScreen(tv: TvController, prefs: Prefs, onClose: () -> Unit) {
     val found by tv.found.collectAsState()
     var auto by remember { mutableStateOf(prefs.autoConnect) }
     var vib by remember { mutableStateOf(prefs.vibration) }
+    var fast by remember { mutableStateOf(prefs.fastKeys) }
     var ip by remember { mutableStateOf(prefs.host ?: "") }
-    var editing by remember { mutableStateOf(0) }
-    var rev by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -285,13 +284,12 @@ fun SettingsScreen(tv: TvController, prefs: Prefs, onClose: () -> Unit) {
             Text("Vibration", color = C.Tx, modifier = Modifier.weight(1f))
             Switch(vib, { vib = it; prefs.vibration = it })
         }
-        for (i in 1..2) {
-            key(rev) {
-                Column(Modifier.fillMaxWidth().clickable { editing = i }) {
-                    Text("Action $i", color = C.Tx)
-                    Text(actionLabel(prefs, i), color = C.Tx2, fontSize = 13.sp)
-                }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Fast keys (experimental)", color = C.Tx)
+                Text("Turn off if buttons stop working", color = C.Tx2, fontSize = 12.sp)
             }
+            Switch(fast, { fast = it; prefs.fastKeys = it })
         }
         HorizontalDivider(color = C.Bd)
         Text("Connection", color = C.Tx)
@@ -306,7 +304,6 @@ fun SettingsScreen(tv: TvController, prefs: Prefs, onClose: () -> Unit) {
             Button(onClick = { tv.disconnect(); ip = "" }, colors = ButtonDefaults.buttonColors(containerColor = C.Btn)) { Text("Disconnect", color = C.Tx) }
         }
     }
-    if (editing != 0) ActionDialog(editing, prefs) { editing = 0; rev++ }
 }
 
 @Composable
@@ -371,6 +368,9 @@ class Prefs(ctx: Context) {
     var autoConnect: Boolean
         get() = sp.getBoolean("auto", true)
         set(v) { sp.edit().putBoolean("auto", v).apply() }
+    var fastKeys: Boolean
+        get() = sp.getBoolean("fast", true)
+        set(v) { sp.edit().putBoolean("fast", v).apply() }
     var vibration: Boolean
         get() = sp.getBoolean("vib", true)
         set(v) { sp.edit().putBoolean("vib", v).apply() }
@@ -389,6 +389,12 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
     @Volatile private var dadb: Dadb? = null
     @Volatile private var busy = false
     private val lock = Mutex()
+    private val keyQueue = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+    private val draining = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var fastDev: String? = null
+    @Volatile private var fastBroken = false
+    private val linuxKey = mapOf(19 to 103, 20 to 108, 21 to 105, 22 to 106, 23 to 28,
+        24 to 115, 25 to 114, 164 to 113, 4 to 158, 3 to 102, 26 to 116)
 
     private fun keyPair(): AdbKeyPair {
         val priv = File(ctx.filesDir, "adbkey")
@@ -428,7 +434,12 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
                 dadb = null
                 val d = Dadb.create(host, 5555, keyPair())
                 val r = d.shell("echo ok")
-                if (r.exitCode == 0) { dadb = d; true } else { d.close(); false }
+                if (r.exitCode == 0) {
+                    dadb = d
+                    fastDev = try { findInputDevice(d.shell("getevent -pl").allOutput) } catch (e: Exception) { null }
+                    fastBroken = false
+                    true
+                } else { d.close(); false }
             } catch (e: Exception) {
                 message.value = e.message ?: "Unknown error"
                 false
@@ -496,25 +507,64 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
         message.value = ""
     }
 
-    fun send(cmd: String) {
-        scope.launch(Dispatchers.IO) {
-            lock.withLock {
-                val d = dadb
-                if (d == null) { message.value = "Not connected"; return@withLock }
-                try {
-                    val r = d.shell(cmd)
-                    message.value = if (r.exitCode != 0) "Command failed: " + r.allOutput.take(80) else ""
-                } catch (e: Exception) {
-                    dadb = null
-                    status.value = Status.Offline
-                    message.value = "TV went offline"
-                    if (prefs.autoConnect) scope.launch { cycle() }
-                }
-            }
+    private fun findInputDevice(out: String): String? {
+        for (block in out.split("add device").drop(1)) {
+            val path = Regex("/dev/input/event\\d+").find(block)?.value ?: continue
+            if (listOf("KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT").all { block.contains(it) }) return path
+        }
+        return null
+    }
+
+    private suspend fun exec(cmd: String): Boolean = lock.withLock {
+        val d = dadb
+        if (d == null) { message.value = "Not connected"; return@withLock false }
+        try {
+            val r = d.shell(cmd)
+            if (r.exitCode != 0) { message.value = "Command failed: " + r.allOutput.take(80); false }
+            else { message.value = ""; true }
+        } catch (e: Exception) {
+            dadb = null
+            status.value = Status.Offline
+            message.value = "TV went offline"
+            if (prefs.autoConnect) scope.launch { cycle() }
+            false
         }
     }
 
-    fun key(code: Int) = send("input keyevent $code")
+    fun send(cmd: String) { scope.launch(Dispatchers.IO) { exec(cmd) } }
+
+    fun key(code: Int) {
+        if (keyQueue.size >= 8) return
+        keyQueue.add(code)
+        kick()
+    }
+
+    private fun kick() {
+        if (!draining.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                while (true) {
+                    val codes = ArrayList<Int>()
+                    while (true) { codes.add(keyQueue.poll() ?: break) }
+                    if (codes.isEmpty()) break
+                    val dev = fastDev
+                    if (prefs.fastKeys && !fastBroken && dev != null && codes.all { it in linuxKey }) {
+                        val cmd = codes.joinToString(" && ") {
+                            val k = linuxKey[it]
+                            "sendevent $dev 1 $k 1 && sendevent $dev 0 0 0 && sendevent $dev 1 $k 0 && sendevent $dev 0 0 0"
+                        }
+                        if (!exec(cmd)) {
+                            fastBroken = true
+                            exec("input keyevent " + codes.joinToString(" "))
+                        }
+                    } else exec("input keyevent " + codes.joinToString(" "))
+                }
+            } finally {
+                draining.set(false)
+                if (keyQueue.isNotEmpty()) kick()
+            }
+        }
+    }
 
     fun runAction(i: Int) {
         val v = prefs.actionValue(i)
