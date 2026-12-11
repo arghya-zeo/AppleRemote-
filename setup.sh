@@ -238,8 +238,10 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
         block()
     }
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 40.dp)) {
-        val w = minOf(maxWidth - 36.dp, 260.dp, (maxHeight - 130.dp) / 2.5f)
+        val w = minOf(maxWidth - 36.dp, 260.dp, (maxHeight - 150.dp) / 2.7f)
+        val dpad = w * 1.16f
         val c = (w - 14.dp) / 2
+        val remoteWidth = maxOf(dpad, c * 2 + 14.dp) + 36.dp
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { if (status != Status.Connected) openSettings() }) {
@@ -249,24 +251,22 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
                 TextButton(onClick = openSettings) { Text("\u2699", color = C.Tx2, fontSize = 22.sp) }
             }
             Column(
-                Modifier.width(w + 36.dp).clip(RoundedCornerShape(30.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFF2C000C), Color(0xFF1C0007))))
-                    .border(1.dp, C.Bd, RoundedCornerShape(30.dp)).padding(18.dp),
+                Modifier.width(remoteWidth).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
                     RoundButton(44.dp, onPress = act { tv.key(26) }) { Ic(R.drawable.ic_power, 22.dp) }
                 }
-                Box(Modifier.size(w).drawBehind {
+                Box(Modifier.size(dpad).drawBehind {
                     drawCircle(Brush.radialGradient(listOf(C.Sh.copy(alpha = 0.55f), Color.Transparent), radius = this.size.minDimension * 0.62f))
                 }.clip(CircleShape).background(C.Btn).border(1.dp, C.Bd, CircleShape), contentAlignment = Alignment.Center) {
-                    val k = w * 0.3f
+                    val k = dpad * 0.3f
                     @Composable fun Dot() { Box(Modifier.size(6.dp).background(C.Tx, CircleShape)) }
-                    Box(Modifier.align(Alignment.TopCenter).padding(top = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(19) }) { Dot() } }
-                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(20) }) { Dot() } }
-                    Box(Modifier.align(Alignment.CenterStart).padding(start = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(21) }) { Dot() } }
-                    Box(Modifier.align(Alignment.CenterEnd).padding(end = w * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(22) }) { Dot() } }
-                    RoundButton(w * 0.45f, bright = true, onPress = act { tv.key(23) }) {}
+                    Box(Modifier.align(Alignment.TopCenter).padding(top = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(19) }) { Dot() } }
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(20) }) { Dot() } }
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(21) }) { Dot() } }
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = dpad * 0.03f)) { RoundButton(k, flat = true, repeat = true, onPress = act { tv.key(22) }) { Dot() } }
+                    RoundButton(dpad * 0.45f, bright = true, onPress = act { tv.key(23) }) {}
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     RoundButton(c, onPress = act { tv.key(4) }) { Ic(R.drawable.ic_back) }
