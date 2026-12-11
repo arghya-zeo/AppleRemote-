@@ -87,7 +87,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -118,8 +124,6 @@ import androidx.compose.foundation.Image
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.atan2
-import kotlin.math.hypot
 
 object C {
     val Bg = Color(0xFF240009); val Bg2 = Color(0xFF30000D); val Btn = Color(0xFF410015)
@@ -231,6 +235,91 @@ fun PillHalf(modifier: Modifier, repeat: Boolean, onPress: () -> Unit, content: 
 }
 
 @Composable
+fun DPad(w: Dp, onKey: (Int) -> Unit) {
+    var active by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val fire by rememberUpdatedState(onKey)
+    Box(
+        Modifier.size(w)
+            .drawBehind {
+                drawCircle(Brush.radialGradient(listOf(C.Sh.copy(alpha = 0.55f), Color.Transparent), radius = this.size.minDimension * 0.62f))
+            }
+            .clip(CircleShape).background(C.Btn).border(1.dp, C.Bd, CircleShape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    // 0 = outside pad, 23 = OK (center), 19/20/21/22 = up/down/left/right (90 degree sectors)
+                    fun sectorOf(p: Offset): Int {
+                        val dx = p.x - cx
+                        val dy = p.y - cy
+                        val r = hypot(dx, dy)
+                        if (r > cx) return 0
+                        if (r < cx * 0.45f) return 23
+                        val deg = atan2(dy, dx) * 180f / PI.toFloat()
+                        return when {
+                            deg >= -45f && deg < 45f -> 22
+                            deg >= 45f && deg < 135f -> 20
+                            deg >= 135f || deg < -135f -> 21
+                            else -> 19
+                        }
+                    }
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var job: Job? = null
+                    var cur = -1
+                    fun switchTo(k: Int) {
+                        job?.cancel()
+                        cur = k
+                        active = k
+                        if (k != 0) {
+                            fire(k)
+                            job = scope.launch { delay(450); while (true) { fire(k); delay(130) } }
+                        }
+                    }
+                    try {
+                        switchTo(sectorOf(down.position))
+                        var pressed = true
+                        while (pressed) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || !ch.pressed) {
+                                pressed = false
+                            } else {
+                                ch.consume()
+                                val sct = sectorOf(ch.position)
+                                if (sct != cur) switchTo(sct)
+                            }
+                        }
+                    } finally {
+                        job?.cancel()
+                        active = 0
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val k = w * 0.3f
+        @Composable fun Spot(code: Int, mod: Modifier) {
+            val g by animateFloatAsState(if (active == code) 0.9f else 0f, tween(120), label = "d")
+            Box(mod.size(k).drawBehind {
+                drawCircle(Brush.radialGradient(listOf(C.Glow.copy(alpha = g), Color.Transparent), radius = this.size.minDimension * 0.75f))
+            }, contentAlignment = Alignment.Center) { Box(Modifier.size(6.dp).background(C.Tx, CircleShape)) }
+        }
+        Spot(19, Modifier.align(Alignment.TopCenter).padding(top = w * 0.03f))
+        Spot(20, Modifier.align(Alignment.BottomCenter).padding(bottom = w * 0.03f))
+        Spot(21, Modifier.align(Alignment.CenterStart).padding(start = w * 0.03f))
+        Spot(22, Modifier.align(Alignment.CenterEnd).padding(end = w * 0.03f))
+        val og by animateFloatAsState(if (active == 23) 0.9f else 0.45f, tween(120), label = "o")
+        val os by animateFloatAsState(if (active == 23) 0.92f else 1f, tween(100), label = "os")
+        Box(Modifier.size(w * 0.45f).graphicsLayer { scaleX = os; scaleY = os }
+            .drawBehind {
+                drawCircle(Brush.radialGradient(listOf(C.Glow.copy(alpha = og), Color.Transparent), radius = this.size.minDimension * 0.75f))
+            }.clip(CircleShape).background(C.Btn).border(1.dp, C.Bd, CircleShape))
+    }
+}
+
+@Composable
 fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
     val status by tv.status.collectAsState()
     val msg by tv.message.collectAsState()
@@ -239,11 +328,13 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
         if (prefs.vibration) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         block()
     }
+    val act2: (Int) -> Unit = { code ->
+        if (prefs.vibration) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        tv.key(code)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 40.dp)) {
-        val w = minOf(maxWidth - 36.dp, 260.dp, (maxHeight - 150.dp) / 2.7f)
-        val dpad = w * 1.16f
+        val w = minOf(maxWidth - 36.dp, 260.dp, (maxHeight - 130.dp) / 2.5f)
         val c = (w - 14.dp) / 2
-        val remoteWidth = maxOf(dpad, c * 2 + 14.dp) + 36.dp
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { if (status != Status.Connected) openSettings() }) {
@@ -253,48 +344,15 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
                 TextButton(onClick = openSettings) { Text("\u2699", color = C.Tx2, fontSize = 22.sp) }
             }
             Column(
-                Modifier.width(remoteWidth).padding(18.dp),
+                Modifier.width(w + 36.dp).clip(RoundedCornerShape(30.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF2C000C), Color(0xFF1C0007))))
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
                     RoundButton(44.dp, onPress = act { tv.key(26) }) { Ic(R.drawable.ic_power, 22.dp) }
                 }
-                val dpadScope = rememberCoroutineScope()
-                Box(Modifier.size(dpad).drawBehind {
-                    drawCircle(Brush.radialGradient(listOf(C.Sh.copy(alpha = 0.55f), Color.Transparent), radius = this.size.minDimension * 0.62f))
-                }.clip(CircleShape).background(C.Btn).border(1.dp, C.Bd, CircleShape)
-                    .pointerInput(dpad) {
-                        detectTapGestures(onPress = { point ->
-                            val dx = point.x - size.width / 2f
-                            val dy = point.y - size.height / 2f
-                            val radius = hypot(dx, dy)
-                            val centerRadius = minOf(size.width, size.height) * 0.225f
-                            val key = if (radius <= centerRadius) 23 else {
-                                val angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
-                                when {
-                                    angle >= -45.0 && angle < 45.0 -> 22
-                                    angle >= 45.0 && angle < 135.0 -> 20
-                                    angle >= 135.0 || angle < -135.0 -> 21
-                                    else -> 19
-                                }
-                            }
-                            act { tv.key(key) }()
-                            val repeatJob = if (key == 23) null else dpadScope.launch {
-                                delay(450)
-                                while (true) { act { tv.key(key) }(); delay(130) }
-                            }
-                            try { tryAwaitRelease() } finally { repeatJob?.cancel() }
-                        })
-                    }, contentAlignment = Alignment.Center) {
-                    @Composable fun Dot() { Box(Modifier.size(6.dp).background(C.Tx, CircleShape)) }
-                    Box(Modifier.align(Alignment.TopCenter).padding(top = dpad * 0.03f)) { Dot() }
-                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = dpad * 0.03f)) { Dot() }
-                    Box(Modifier.align(Alignment.CenterStart).padding(start = dpad * 0.03f)) { Dot() }
-                    Box(Modifier.align(Alignment.CenterEnd).padding(end = dpad * 0.03f)) { Dot() }
-                    Box(Modifier.size(dpad * 0.45f).drawBehind {
-                        drawCircle(Brush.radialGradient(listOf(C.Glow.copy(alpha = 0.45f), Color.Transparent), radius = this.size.minDimension * 0.75f))
-                    }.clip(CircleShape).background(C.Btn).border(1.dp, C.Bd, CircleShape))
-                }
+                DPad(w, act2)
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     RoundButton(c, onPress = act { tv.key(4) }) { Ic(R.drawable.ic_back) }
                     RoundButton(c, onPress = act { tv.key(3) }) { Ic(R.drawable.ic_tv) }
@@ -333,8 +391,8 @@ fun SettingsScreen(tv: TvController, prefs: Prefs, onClose: () -> Unit) {
     val found by tv.found.collectAsState()
     var auto by remember { mutableStateOf(prefs.autoConnect) }
     var vib by remember { mutableStateOf(prefs.vibration) }
+    var fast by remember { mutableStateOf(prefs.fastKeys) }
     var ip by remember { mutableStateOf(prefs.host ?: "") }
-    var editAction by remember { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -349,6 +407,13 @@ fun SettingsScreen(tv: TvController, prefs: Prefs, onClose: () -> Unit) {
             Text("Vibration", color = C.Tx, modifier = Modifier.weight(1f))
             Switch(vib, { vib = it; prefs.vibration = it })
         }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Fast keys (experimental)", color = C.Tx)
+                Text("Turn off if buttons stop working", color = C.Tx2, fontSize = 12.sp)
+            }
+            Switch(fast, { fast = it; prefs.fastKeys = it })
+        }
         HorizontalDivider(color = C.Bd)
         Text("Connection", color = C.Tx)
         Text("Status: ${status.label}", color = C.Tx2, fontSize = 13.sp)
@@ -361,18 +426,7 @@ fun SettingsScreen(tv: TvController, prefs: Prefs, onClose: () -> Unit) {
             Button(onClick = { tv.rescan() }, colors = ButtonDefaults.buttonColors(containerColor = C.Btn)) { Text("Scan again", color = C.Tx) }
             Button(onClick = { tv.disconnect(); ip = "" }, colors = ButtonDefaults.buttonColors(containerColor = C.Btn)) { Text("Disconnect", color = C.Tx) }
         }
-        HorizontalDivider(color = C.Bd)
-        Text("Custom actions", color = C.Tx)
-        (1..2).forEach { index ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { tv.runAction(index) }, modifier = Modifier.weight(1f)) {
-                    Text("Run ${actionLabel(prefs, index)}", color = C.Tx)
-                }
-                TextButton(onClick = { editAction = index }) { Text("Edit", color = C.Tx2) }
-            }
-        }
     }
-    editAction?.let { index -> ActionDialog(index, prefs) { editAction = null } }
 }
 
 @Composable
@@ -416,11 +470,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlin.math.atan2
-import kotlin.math.hypot
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -441,6 +491,9 @@ class Prefs(ctx: Context) {
     var autoConnect: Boolean
         get() = sp.getBoolean("auto", true)
         set(v) { sp.edit().putBoolean("auto", v).apply() }
+    var fastKeys: Boolean
+        get() = sp.getBoolean("fast", true)
+        set(v) { sp.edit().putBoolean("fast", v).apply() }
     var vibration: Boolean
         get() = sp.getBoolean("vib", true)
         set(v) { sp.edit().putBoolean("vib", v).apply() }
@@ -461,6 +514,10 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
     private val lock = Mutex()
     private val keyQueue = java.util.concurrent.ConcurrentLinkedQueue<Int>()
     private val draining = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var fastDev: String? = null
+    @Volatile private var fastBroken = false
+    private val linuxKey = mapOf(19 to 103, 20 to 108, 21 to 105, 22 to 106, 23 to 28,
+        24 to 115, 25 to 114, 164 to 113, 4 to 158, 3 to 102, 26 to 116, 85 to 164)
 
     private fun keyPair(): AdbKeyPair {
         val priv = File(ctx.filesDir, "adbkey")
@@ -485,12 +542,8 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
         val ip = localIp() ?: return@withContext emptyList()
         val prefix = ip.substringBeforeLast('.') + "."
         coroutineScope {
-            val permits = Semaphore(24)
             (1..254).map { i ->
-                async(Dispatchers.IO) {
-                    val h = prefix + i
-                    if (h == ip) null else permits.withPermit { if (portOpen(h)) h else null }
-                }
+                async { val h = prefix + i; if (h != ip && portOpen(h)) h else null }
             }.awaitAll().filterNotNull()
         }
     }
@@ -506,10 +559,12 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
                 val r = d.shell("echo ok")
                 if (r.exitCode == 0) {
                     dadb = d
+                    fastDev = try { findInputDevice(d.shell("getevent -pl").allOutput) } catch (e: Exception) { null }
+                    fastBroken = false
                     true
                 } else { d.close(); false }
             } catch (e: Exception) {
-                message.value = "ADB connection failed. Enable TV debugging, keep TCP port 5555 available, and approve the RSA authorization prompt on the TV if shown."
+                message.value = e.message ?: "Unknown error"
                 false
             }
         }
@@ -546,7 +601,7 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
             }
             if (target != null) tryConnect(target)
             else if (others.isEmpty()) { status.value = Status.Offline }
-            else message.value = "Several ADB devices found. Select your TV from the list below."
+            else message.value = "Several devices found. Pick one in Settings."
         } finally { busy = false }
     }
 
@@ -560,16 +615,10 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
     fun rescan() { scope.launch { cycle() } }
 
     fun connectTo(host: String) {
-        val target = host.trim()
-        if (!target.matches(Regex("^(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?:\\.|$)){4}$"))) {
-            message.value = "Enter a valid TV IPv4 address."
-            status.value = Status.Failed
-            return
-        }
         scope.launch {
             if (busy) return@launch
             busy = true
-            try { tryConnect(target) } finally { busy = false }
+            try { tryConnect(host.trim()) } finally { busy = false }
         }
     }
 
@@ -581,6 +630,13 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
         message.value = ""
     }
 
+    private fun findInputDevice(out: String): String? {
+        for (block in out.split("add device").drop(1)) {
+            val path = Regex("/dev/input/event\\d+").find(block)?.value ?: continue
+            if (listOf("KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT").all { block.contains(it) }) return path
+        }
+        return null
+    }
 
     private suspend fun exec(cmd: String): Boolean = lock.withLock {
         val d = dadb
@@ -590,7 +646,6 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
             if (r.exitCode != 0) { message.value = "Command failed: " + r.allOutput.take(80); false }
             else { message.value = ""; true }
         } catch (e: Exception) {
-            try { dadb?.close() } catch (_: Exception) {}
             dadb = null
             status.value = Status.Offline
             message.value = "TV went offline"
@@ -615,7 +670,17 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
                     val codes = ArrayList<Int>()
                     while (true) { codes.add(keyQueue.poll() ?: break) }
                     if (codes.isEmpty()) break
-                    exec("input keyevent " + codes.joinToString(" "))
+                    val dev = fastDev
+                    if (prefs.fastKeys && !fastBroken && dev != null && codes.all { it in linuxKey }) {
+                        val cmd = codes.joinToString(" && ") {
+                            val k = linuxKey[it]
+                            "sendevent $dev 1 $k 1 && sendevent $dev 0 0 0 && sendevent $dev 1 $k 0 && sendevent $dev 0 0 0"
+                        }
+                        if (!exec(cmd)) {
+                            fastBroken = true
+                            exec("input keyevent " + codes.joinToString(" "))
+                        }
+                    } else exec("input keyevent " + codes.joinToString(" "))
                 }
             } finally {
                 draining.set(false)
