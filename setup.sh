@@ -75,7 +75,16 @@ cat > "./app/src/main/java/com/arghya/appleremote/MainActivity.kt" <<'EOF_AR'
 package com.arghya.appleremote
 
 import android.graphics.Color as AColor
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -126,11 +135,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object C {
-    // Premium burgundy grading: near-black wine background, muted ruby surfaces,
-    // restrained rose borders, crisp warm-white text and a controlled ruby glow.
-    val Bg = Color(0xFF090609); val Bg2 = Color(0xFF16070D); val Btn = Color(0xFF260B14)
-    val Bd = Color(0xFF5B1B32); val Tx = Color(0xFFFFF1F4); val Tx2 = Color(0xFFC99AA8)
-    val Glow = Color(0xFFD52D5B); val Sh = Color(0xFF6B1633)
+    val Bg = Color(0xFF240009); val Bg2 = Color(0xFF30000D); val Btn = Color(0xFF410015)
+    val Bd = Color(0xFF720025); val Tx = Color(0xFFFFF1F3); val Tx2 = Color(0xFFD8A6B1)
+    val Glow = Color(0xFFB51E48); val Sh = Color(0xFF70001F)
 }
 
 class MainActivity : ComponentActivity() {
@@ -178,7 +185,7 @@ fun Splash(done: () -> Unit) {
 @Composable
 fun GlowText(t: String, size: TextUnit = 13.sp, color: Color = C.Tx) {
     Text(t, color = color, fontSize = size, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp,
-        style = TextStyle(shadow = Shadow(Color(0x99FF8AA8), Offset.Zero, 14f)))
+        style = TextStyle(shadow = Shadow(Color(0xAAFFC8D7), Offset.Zero, 14f)))
 }
 
 @Composable
@@ -210,6 +217,38 @@ fun RoundButton(size: Dp, flat: Boolean = false, bright: Boolean = false, repeat
     ) { content() }
 }
 
+// Each button has its own rhythm (timings in ms: pause, buzz, pause, buzz...) and strength (0-255).
+private val PATTERNS: Map<Int, Pair<LongArray, IntArray>> = mapOf(
+    // Minimal: one clean tick per press. Power and Mute keep their own longer feel.
+    19 to (longArrayOf(0, 28) to intArrayOf(0, 255)),                 // UP
+    20 to (longArrayOf(0, 28) to intArrayOf(0, 255)),                 // DOWN
+    21 to (longArrayOf(0, 28) to intArrayOf(0, 255)),                 // LEFT
+    22 to (longArrayOf(0, 28) to intArrayOf(0, 255)),                 // RIGHT
+    23 to (longArrayOf(0, 38) to intArrayOf(0, 255)),                 // OK: slightly firmer
+    4 to (longArrayOf(0, 32) to intArrayOf(0, 255)),                  // BACK
+    3 to (longArrayOf(0, 32) to intArrayOf(0, 255)),                  // HOME
+    85 to (longArrayOf(0, 32) to intArrayOf(0, 255)),                 // PLAY/PAUSE
+    24 to (longArrayOf(0, 22) to intArrayOf(0, 235)),                 // VOL+
+    25 to (longArrayOf(0, 22) to intArrayOf(0, 235)),                 // VOL-
+    164 to (longArrayOf(0, 110) to intArrayOf(0, 140)),               // MUTE: unchanged
+    26 to (longArrayOf(0, 100, 90, 50) to intArrayOf(0, 255, 0, 255)) // POWER: unchanged
+)
+
+fun buzz(ctx: Context, code: Int = 0) {
+    try {
+        val v: Vibrator = if (Build.VERSION.SDK_INT >= 31)
+            (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else @Suppress("DEPRECATION") (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
+        val (t, a) = PATTERNS[code] ?: (longArrayOf(0, 15) to intArrayOf(0, 160))
+        if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(t, a, -1))
+        else @Suppress("DEPRECATION") v.vibrate(t, -1)
+    } catch (_: Exception) {}
+}
+
+fun feedback(ctx: Context, prefs: Prefs, code: Int) {
+    if (prefs.vibration) buzz(ctx, code)
+}
+
 @Composable
 fun Ic(id: Int, size: Dp = 28.dp) {
     Image(painterResource(id), null, Modifier.size(size).drawBehind {
@@ -218,18 +257,17 @@ fun Ic(id: Int, size: Dp = 28.dp) {
 }
 
 @Composable
-fun PillHalf(modifier: Modifier, repeat: Boolean, onPress: () -> Unit, content: @Composable () -> Unit) {
+fun PillHalf(modifier: Modifier, onDown: () -> Unit, onUp: () -> Unit, content: @Composable () -> Unit) {
     var pressed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val cb by rememberUpdatedState(onPress)
+    val d by rememberUpdatedState(onDown)
+    val u by rememberUpdatedState(onUp)
     Box(
         modifier.background(if (pressed) C.Glow.copy(alpha = 0.35f) else Color.Transparent)
-            .pointerInput(repeat) {
+            .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     pressed = true
-                    cb()
-                    val job = if (repeat) scope.launch { delay(450); while (true) { cb(); delay(130) } } else null
-                    try { tryAwaitRelease() } finally { job?.cancel(); pressed = false }
+                    d()
+                    try { tryAwaitRelease() } finally { pressed = false; u() }
                 })
             },
         contentAlignment = Alignment.Center
@@ -237,10 +275,10 @@ fun PillHalf(modifier: Modifier, repeat: Boolean, onPress: () -> Unit, content: 
 }
 
 @Composable
-fun DPad(w: Dp, onKey: (Int) -> Unit) {
+fun DPad(w: Dp, onKey: (Int) -> Unit, onRelease: () -> Unit) {
     var active by remember { mutableStateOf(0) }
-    val scope = rememberCoroutineScope()
     val fire by rememberUpdatedState(onKey)
+    val rel by rememberUpdatedState(onRelease)
     Box(
         Modifier.size(w)
             .drawBehind {
@@ -268,16 +306,12 @@ fun DPad(w: Dp, onKey: (Int) -> Unit) {
                     }
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    var job: Job? = null
                     var cur = -1
                     fun switchTo(k: Int) {
-                        job?.cancel()
+                        if (cur > 0) rel()
                         cur = k
                         active = k
-                        if (k != 0) {
-                            fire(k)
-                            job = scope.launch { delay(450); while (true) { fire(k); delay(130) } }
-                        }
+                        if (k > 0) fire(k)
                     }
                     try {
                         switchTo(sectorOf(down.position))
@@ -294,7 +328,7 @@ fun DPad(w: Dp, onKey: (Int) -> Unit) {
                             }
                         }
                     } finally {
-                        job?.cancel()
+                        if (cur > 0) rel()
                         active = 0
                     }
                 }
@@ -325,14 +359,14 @@ fun DPad(w: Dp, onKey: (Int) -> Unit) {
 fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
     val status by tv.status.collectAsState()
     val msg by tv.message.collectAsState()
-    val haptic = LocalHapticFeedback.current
-    fun act(block: () -> Unit): () -> Unit = {
-        if (prefs.vibration) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    val ctx = LocalContext.current
+    fun act(code: Int, block: () -> Unit): () -> Unit = {
+        feedback(ctx, prefs, code)
         block()
     }
     val act2: (Int) -> Unit = { code ->
-        if (prefs.vibration) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        tv.key(code)
+        feedback(ctx, prefs, code)
+        tv.press(code)
     }
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 40.dp)) {
         val w = minOf(maxWidth - 36.dp, 260.dp, (maxHeight - 130.dp) / 2.5f)
@@ -347,28 +381,28 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
             }
             Column(
                 Modifier.width(w + 36.dp).clip(RoundedCornerShape(30.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFF28101A), Color(0xFF170910))))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF2C000C), Color(0xFF1C0007))))
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
-                    RoundButton(44.dp, onPress = act { tv.key(26) }) { Ic(R.drawable.ic_power, 22.dp) }
+                    RoundButton(44.dp, onPress = act(26) { tv.key(26) }) { Ic(R.drawable.ic_power, 22.dp) }
                 }
-                DPad(w, act2)
+                DPad(w, act2) { tv.release() }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RoundButton(c, onPress = act { tv.key(4) }) { Ic(R.drawable.ic_back) }
-                    RoundButton(c, onPress = act { tv.key(3) }) { Ic(R.drawable.ic_tv) }
+                    RoundButton(c, onPress = act(4) { tv.key(4) }) { Ic(R.drawable.ic_back) }
+                    RoundButton(c, onPress = act(3) { tv.key(3) }) { Ic(R.drawable.ic_tv) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        RoundButton(c, onPress = act { tv.key(85) }) { Ic(R.drawable.ic_playpause) }
-                        RoundButton(c, onPress = act { tv.key(164) }) { Ic(R.drawable.ic_mute) }
+                        RoundButton(c, onPress = act(85) { tv.key(85) }) { Ic(R.drawable.ic_playpause) }
+                        RoundButton(c, onPress = act(164) { tv.key(164) }) { Ic(R.drawable.ic_mute) }
                     }
                     Column(Modifier.size(width = c, height = c * 2 + 14.dp).clip(RoundedCornerShape(c / 2))
                         .background(C.Btn).border(1.dp, C.Bd, RoundedCornerShape(c / 2))) {
-                        PillHalf(Modifier.weight(1f).fillMaxWidth(), true, act { tv.key(24) }) { Ic(R.drawable.ic_plus) }
+                        PillHalf(Modifier.weight(1f).fillMaxWidth(), act(24) { tv.press(24) }, { tv.release() }) { Ic(R.drawable.ic_plus) }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(C.Bd))
-                        PillHalf(Modifier.weight(1f).fillMaxWidth(), true, act { tv.key(25) }) { Ic(R.drawable.ic_minus) }
+                        PillHalf(Modifier.weight(1f).fillMaxWidth(), act(25) { tv.press(25) }, { tv.release() }) { Ic(R.drawable.ic_minus) }
                     }
                 }
             }
@@ -470,6 +504,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -496,6 +531,9 @@ class Prefs(ctx: Context) {
     var fastKeys: Boolean
         get() = sp.getBoolean("fast", true)
         set(v) { sp.edit().putBoolean("fast", v).apply() }
+    var sound: Boolean
+        get() = sp.getBoolean("snd", true)
+        set(v) { sp.edit().putBoolean("snd", v).apply() }
     var vibration: Boolean
         get() = sp.getBoolean("vib", true)
         set(v) { sp.edit().putBoolean("vib", v).apply() }
@@ -514,6 +552,13 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
     @Volatile private var dadb: Dadb? = null
     @Volatile private var busy = false
     private val lock = Mutex()
+    private val ordered = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    private var held: Int? = null
+    private var heldFast = false
+    private var repeatJob: kotlinx.coroutines.Job? = null
+    private var watchdog: kotlinx.coroutines.Job? = null
+    private var longJob: kotlinx.coroutines.Job? = null
+    private var longSent = false
     private val keyQueue = java.util.concurrent.ConcurrentLinkedQueue<Int>()
     private val draining = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var fastDev: String? = null
@@ -656,6 +701,60 @@ class TvController(private val ctx: Context, private val prefs: Prefs, private v
         }
     }
 
+    init {
+        scope.launch(Dispatchers.IO) { for (c in ordered) { if (!exec(c)) fastBroken = true } }
+    }
+
+    private fun fastOk(code: Int) = prefs.fastKeys && !fastBroken && fastDev != null && code in linuxKey
+
+    /** Finger down: real key-down (TV repeats it while held). Falls back to paced repeats without fast mode. */
+    fun press(code: Int) {
+        release()
+        held = code
+        if (code == 23 && !fastOk(code)) {
+            // OK: never auto-repeat. Tap = one OK on release, hold = one long-press.
+            heldFast = false
+            longSent = false
+            longJob = scope.launch { delay(500); longSent = true; send("input keyevent --longpress 23") }
+            return
+        }
+        if (fastOk(code)) {
+            heldFast = true
+            val d = fastDev!!
+            val k = linuxKey[code]!!
+            ordered.trySend("sendevent $d 1 $k 1 && sendevent $d 0 0 0")
+            watchdog = scope.launch { delay(10000); release() }
+        } else {
+            heldFast = false
+            key(code)
+            repeatJob = scope.launch {
+                delay(500)
+                while (true) {
+                    if (!draining.get() && keyQueue.isEmpty()) key(code)
+                    delay(40)
+                }
+            }
+        }
+    }
+
+    /** Finger up: real key-up, stops repeating. */
+    fun release() {
+        val c = held ?: return
+        held = null
+        repeatJob?.cancel()
+        watchdog?.cancel()
+        longJob?.cancel()
+        if (c == 23 && !heldFast) {
+            if (!longSent) key(23)
+            return
+        }
+        if (heldFast) {
+            val d = fastDev ?: return
+            val k = linuxKey[c] ?: return
+            ordered.trySend("sendevent $d 1 $k 0 && sendevent $d 0 0 0")
+        }
+    }
+
     fun send(cmd: String) { scope.launch(Dispatchers.IO) { exec(cmd) } }
 
     fun key(code: Int) {
@@ -713,7 +812,7 @@ cat > "./app/src/main/res/drawable/ic_apple.xml" <<'EOF_AR'
         android:pathData="M54,43 C49,39 40,38 35,45 C30,53 33,67 40,75 C44,80 49,81 54,79 C59,81 64,80 68,75 C72,70 75,64 76,60 C76,52 76,46 72,43 C67,39 59,39 54,43 Z" />
     <path android:fillColor="#FFF1F3"
         android:pathData="M54,41 C54,35 58,31 63,30 C63,36 59,40 54,41 Z" />
-    <path android:fillColor="#10070B"
+    <path android:fillColor="#240009"
         android:pathData="M77,45 a7,7 0 1,0 0.01,0 Z" />
 </vector>
 EOF_AR
@@ -790,7 +889,7 @@ EOF_AR
 mkdir -p "./app/src/main/res/values"
 cat > "./app/src/main/res/values/themes.xml" <<'EOF_AR'
 <resources>
-    <color name="maroon_bg">#10070B</color>
+    <color name="maroon_bg">#240009</color>
     <style name="Theme.AppleRemote" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/maroon_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
