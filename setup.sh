@@ -126,9 +126,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object C {
-    val Bg = Color(0xFF240009); val Bg2 = Color(0xFF30000D); val Btn = Color(0xFF410015)
-    val Bd = Color(0xFF720025); val Tx = Color(0xFFFFF1F3); val Tx2 = Color(0xFFD8A6B1)
-    val Glow = Color(0xFFB51E48); val Sh = Color(0xFF70001F)
+    // Premium burgundy grading: near-black wine background, muted ruby surfaces,
+    // restrained rose borders, crisp warm-white text and a controlled ruby glow.
+    val Bg = Color(0xFF090609); val Bg2 = Color(0xFF16070D); val Btn = Color(0xFF260B14)
+    val Bd = Color(0xFF5B1B32); val Tx = Color(0xFFFFF1F4); val Tx2 = Color(0xFFC99AA8)
+    val Glow = Color(0xFFD52D5B); val Sh = Color(0xFF6B1633)
 }
 
 class MainActivity : ComponentActivity() {
@@ -176,7 +178,7 @@ fun Splash(done: () -> Unit) {
 @Composable
 fun GlowText(t: String, size: TextUnit = 13.sp, color: Color = C.Tx) {
     Text(t, color = color, fontSize = size, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp,
-        style = TextStyle(shadow = Shadow(Color(0xAAFFC8D7), Offset.Zero, 14f)))
+        style = TextStyle(shadow = Shadow(Color(0x99FF8AA8), Offset.Zero, 14f)))
 }
 
 @Composable
@@ -345,7 +347,7 @@ fun RemoteScreen(tv: TvController, prefs: Prefs, openSettings: () -> Unit) {
             }
             Column(
                 Modifier.width(w + 36.dp).clip(RoundedCornerShape(30.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFF2C000C), Color(0xFF1C0007))))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF28101A), Color(0xFF170910))))
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -711,7 +713,7 @@ cat > "./app/src/main/res/drawable/ic_apple.xml" <<'EOF_AR'
         android:pathData="M54,43 C49,39 40,38 35,45 C30,53 33,67 40,75 C44,80 49,81 54,79 C59,81 64,80 68,75 C72,70 75,64 76,60 C76,52 76,46 72,43 C67,39 59,39 54,43 Z" />
     <path android:fillColor="#FFF1F3"
         android:pathData="M54,41 C54,35 58,31 63,30 C63,36 59,40 54,41 Z" />
-    <path android:fillColor="#240009"
+    <path android:fillColor="#10070B"
         android:pathData="M77,45 a7,7 0 1,0 0.01,0 Z" />
 </vector>
 EOF_AR
@@ -788,7 +790,7 @@ EOF_AR
 mkdir -p "./app/src/main/res/values"
 cat > "./app/src/main/res/values/themes.xml" <<'EOF_AR'
 <resources>
-    <color name="maroon_bg">#240009</color>
+    <color name="maroon_bg">#10070B</color>
     <style name="Theme.AppleRemote" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/maroon_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
